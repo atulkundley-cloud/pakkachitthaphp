@@ -108,7 +108,8 @@ class HouseholdController
                 else $expense += $t['amount'];
             }
         }
-        $categories = Database::fetchAll("SELECT * FROM `HouseholdCategory` WHERE householdId = ? ORDER BY sortOrder ASC", [$hh['id']]);
+        $orderSql = Database::hasColumn('HouseholdCategory', 'sortOrder') ? 'ORDER BY sortOrder ASC' : 'ORDER BY isDefault DESC, name ASC';
+        $categories = Database::fetchAll("SELECT * FROM `HouseholdCategory` WHERE householdId = ? {$orderSql}", [$hh['id']]);
         $members = Database::fetchAll("SELECT * FROM `HouseholdMember` WHERE householdId = ?", [$hh['id']]);
         Helpers::jsonResponse([
             'success' => true,
@@ -138,7 +139,8 @@ class HouseholdController
         $session = Auth::requireAuth();
         $hh = self::getActiveHousehold($session['user']['id']);
         if (!$hh) Helpers::jsonResponse(['success' => true, 'categories' => []]);
-        $rows = Database::fetchAll("SELECT * FROM `HouseholdCategory` WHERE householdId = ? ORDER BY sortOrder ASC", [$hh['id']]);
+        $orderSql = Database::hasColumn('HouseholdCategory', 'sortOrder') ? 'ORDER BY sortOrder ASC' : 'ORDER BY isDefault DESC, name ASC';
+        $rows = Database::fetchAll("SELECT * FROM `HouseholdCategory` WHERE householdId = ? {$orderSql}", [$hh['id']]);
         Helpers::jsonResponse(['success' => true, 'categories' => $rows]);
     }
 
@@ -282,7 +284,8 @@ class HouseholdController
         $session = Auth::requireAuth();
         $hh = self::getActiveHousehold($session['user']['id']);
         if (!$hh) Helpers::jsonResponse(['success' => true, 'members' => []]);
-        $rows = Database::fetchAll("SELECT * FROM `HouseholdMember` WHERE householdId = ? AND isActive = 1", [$hh['id']]);
+        $whereActive = Database::hasColumn('HouseholdMember', 'isActive') ? ' AND isActive = 1' : '';
+        $rows = Database::fetchAll("SELECT * FROM `HouseholdMember` WHERE householdId = ?{$whereActive}", [$hh['id']]);
         Helpers::jsonResponse(['success' => true, 'members' => $rows]);
     }
 

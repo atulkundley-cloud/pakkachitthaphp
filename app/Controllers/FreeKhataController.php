@@ -138,16 +138,24 @@ class FreeKhataController
         $amount = (float)($body['amount'] ?? 0);
         if ($contactId === '' || $amount <= 0) Helpers::errorResponse('Contact and positive amount required.', 400);
         $now = Database::now();
+        $rawType = strtoupper(trim((string)($body['type'] ?? 'GAVE')));
+        if (Database::getDriver() === 'pgsql') {
+            $rawType = match ($rawType) {
+                'GIVEN' => 'GAVE',
+                'TAKEN' => 'RECEIVED',
+                default => $rawType,
+            };
+        }
         $id = Database::insert('KhataTransaction', [
             'id' => Database::cuid(),
             'userId' => $uid,
             'businessId' => $bizId ?: '',
             'contactId' => $contactId,
-            'type' => $body['type'] ?? 'GIVEN',
+            'type' => $rawType,
             'amount' => $amount,
             'settledAmount' => 0,
             'balanceAmount' => $amount,
-            'status' => 'OPEN',
+            'status' => Database::getDriver() === 'pgsql' ? 'PENDING' : 'OPEN',
             'paymentMode' => $body['paymentMode'] ?? 'CASH',
             'date' => !empty($body['date'] ?? $body['transactionDate']) ? gmdate('Y-m-d H:i:s.000', strtotime((string)($body['date'] ?? $body['transactionDate']))) : $now,
             'dueDate' => !empty($body['dueDate']) ? gmdate('Y-m-d H:i:s.000', strtotime((string)$body['dueDate'])) : null,
@@ -259,14 +267,21 @@ class FreeKhataController
 
     private static function computeContactBalance(string $contactId, string $uid): float
     {
-        $given = (float)Database::fetchColumn(
-            "SELECT COALESCE(SUM(amount), 0) FROM `KhataTransaction` WHERE contactId = ? AND userId = ? AND type = 'GIVEN'",
+        $rows = Database::fetchAll(
+            "SELECT `type`, `amount` FROM `KhataTransaction` WHERE contactId = ? AND userId = ?",
             [$contactId, $uid]
         );
-        $taken = (float)Database::fetchColumn(
-            "SELECT COALESCE(SUM(amount), 0) FROM `KhataTransaction` WHERE contactId = ? AND userId = ? AND type IN ('TAKEN', 'RECEIVED')",
-            [$contactId, $uid]
-        );
+        $given = 0.0;
+        $taken = 0.0;
+        foreach ($rows as $r) {
+            $t = strtoupper((string)($r['type'] ?? ''));
+            $amt = (float)($r['amount'] ?? 0);
+            if ($t === 'GAVE' || $t === 'GIVEN') {
+                $given += $amt;
+            } elseif ($t === 'TAKEN' || $t === 'RECEIVED') {
+                $taken += $amt;
+            }
+        }
         $repaid = (float)Database::fetchColumn(
             "SELECT COALESCE(SUM(amount), 0) FROM `KhataRepayment` WHERE contactId = ? AND userId = ?",
             [$contactId, $uid]
