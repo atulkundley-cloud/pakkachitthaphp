@@ -1,5 +1,19 @@
 <?php
-$databaseUrl = getenv('DATABASE_URL') ?: getenv('POSTGRES_URL') ?: getenv('NEON_DATABASE_URL');
+$env = static function (string $key, ?string $default = null): ?string {
+    $val = getenv($key);
+    if ($val !== false && $val !== '') {
+        return $val;
+    }
+    if (isset($_ENV[$key]) && $_ENV[$key] !== '') {
+        return (string)$_ENV[$key];
+    }
+    if (isset($_SERVER[$key]) && $_SERVER[$key] !== '') {
+        return (string)$_SERVER[$key];
+    }
+    return $default;
+};
+
+$databaseUrl = $env('DATABASE_URL') ?? $env('POSTGRES_URL') ?? $env('NEON_DATABASE_URL');
 if ($databaseUrl && str_starts_with($databaseUrl, 'postgres')) {
     $parts = parse_url($databaseUrl);
     $query = [];
@@ -19,17 +33,17 @@ if ($databaseUrl && str_starts_with($databaseUrl, 'postgres')) {
     ];
 }
 
-$host = getenv('DB_HOST') ?: '127.0.0.1';
-$driver = getenv('DB_DRIVER') ?: (str_contains($host, '.neon.tech') ? 'pgsql' : 'mysql');
+$host = $env('DB_HOST', '127.0.0.1');
+$driver = $env('DB_DRIVER') ?? (str_contains($host, '.neon.tech') ? 'pgsql' : 'mysql');
 
 return [
     'driver' => $driver,
     'host' => $host,
-    'port' => (int)(getenv('DB_PORT') ?: ($driver === 'pgsql' ? 5432 : 3306)),
-    'database' => getenv('DB_NAME') ?: ($driver === 'pgsql' ? 'neondb' : 'pakkachittha'),
-    'username' => getenv('DB_USER') ?: ($driver === 'pgsql' ? 'postgres' : 'root'),
-    'password' => getenv('DB_PASS') !== false ? getenv('DB_PASS') : '',
+    'port' => (int)($env('DB_PORT') ?? ($driver === 'pgsql' ? '5432' : '3306')),
+    'database' => $env('DB_NAME') ?? ($driver === 'pgsql' ? 'neondb' : 'pakkachittha'),
+    'username' => $env('DB_USER') ?? ($driver === 'pgsql' ? 'postgres' : 'root'),
+    'password' => $env('DB_PASS', ''),
     'charset' => $driver === 'pgsql' ? 'utf8' : 'utf8mb4',
-    'ssl' => filter_var(getenv('DB_SSL') ?: ($driver === 'pgsql' ? 'true' : 'false'), FILTER_VALIDATE_BOOLEAN),
-    'sslmode' => getenv('DB_SSLMODE') ?: 'require',
+    'ssl' => filter_var($env('DB_SSL') ?? ($driver === 'pgsql' ? 'true' : 'false'), FILTER_VALIDATE_BOOLEAN),
+    'sslmode' => $env('DB_SSLMODE', 'require'),
 ];
