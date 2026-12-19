@@ -13,7 +13,7 @@ class Router
 
         // Health / Ping
         if ($path === '/api/health') {
-            Helpers::jsonResponse(['ok' => true, 'backend' => 'php-8.5', 'db' => 'mysql']);
+            Helpers::jsonResponse(['ok' => true, 'backend' => 'php-8.5', 'db' => Database::getDriver()]);
         }
 
         $routes = self::getRoutes();

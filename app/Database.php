@@ -4,6 +4,16 @@ declare(strict_types=1);
 class Database
 {
     private static ?PDO $pdo = null;
+    private static ?string $driver = null;
+
+    public static function getDriver(): string
+    {
+        if (self::$driver === null) {
+            $cfg = require __DIR__ . '/../config/database.php';
+            self::$driver = strtolower((string)($cfg['driver'] ?? 'mysql'));
+        }
+        return self::$driver;
+    }
 
     public static function getConnection(): PDO
     {
@@ -11,30 +21,109 @@ class Database
             return self::$pdo;
         }
         $cfg = require __DIR__ . '/../config/database.php';
-        $dsn = sprintf(
-            'mysql:host=%s;port=%d;dbname=%s;charset=%s',
-            $cfg['host'],
-            $cfg['port'],
-            $cfg['database'],
-            $cfg['charset']
-        );
+        $driver = strtolower((string)($cfg['driver'] ?? 'mysql'));
+        self::$driver = $driver;
+
         $options = [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ];
-        if (!empty($cfg['ssl']) && defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
-            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+
+        if ($driver === 'pgsql') {
+            $sslmode = $cfg['sslmode'] ?? (!empty($cfg['ssl']) ? 'require' : 'prefer');
+            $dsn = sprintf(
+                'pgsql:host=%s;port=%d;dbname=%s;sslmode=%s',
+                $cfg['host'],
+                $cfg['port'],
+                $cfg['database'],
+                $sslmode
+            );
+        } else {
+            $dsn = sprintf(
+                'mysql:host=%s;port=%d;dbname=%s;charset=%s',
+                $cfg['host'],
+                $cfg['port'],
+                $cfg['database'],
+                $cfg['charset']
+            );
+            if (!empty($cfg['ssl']) && defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
+                $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+            }
         }
+
         self::$pdo = new PDO($dsn, $cfg['username'], $cfg['password'], $options);
         return self::$pdo;
     }
 
     public static function query(string $sql, array $params = []): PDOStatement
     {
-        $stmt = self::getConnection()->prepare($sql);
+        $pdo = self::getConnection();
+        if (self::getDriver() === 'pgsql') {
+            $sql = self::translateSqlForPgsql($sql);
+            $stmt = $pdo->prepare($sql);
+            foreach (array_values($params) as $idx => $val) {
+                $pos = $idx + 1;
+                if (is_bool($val)) {
+                    $stmt->bindValue($pos, $val, PDO::PARAM_BOOL);
+                } elseif (is_null($val)) {
+                    $stmt->bindValue($pos, null, PDO::PARAM_NULL);
+                } elseif (is_int($val)) {
+                    $stmt->bindValue($pos, $val, PDO::PARAM_INT);
+                } else {
+                    $stmt->bindValue($pos, (string)$val, PDO::PARAM_STR);
+                }
+            }
+            $stmt->execute();
+            return $stmt;
+        }
+        $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         return $stmt;
+    }
+
+    public static function translateSqlForPgsql(string $sql): string
+    {
+        // Pass 1: Quote identifiers without double-quoting "..." or mutating '...'
+        $parts = preg_split("/('(?:''|\\\\.|[^'])*'|\"(?:\"\"|[^\"])*\"|`[^`]+`)/", $sql, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return $sql;
+        }
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 1) {
+                if (str_starts_with($part, '`') && str_ends_with($part, '`')) {
+                    $parts[$i] = '"' . substr($part, 1, -1) . '"';
+                }
+                continue;
+            }
+            $parts[$i] = preg_replace_callback('/\b([A-Za-z_][A-Za-z0-9_]*)\b/', function ($m) {
+                $word = $m[1];
+                if (preg_match('/[A-Z]/', $word) && preg_match('/[a-z]/', $word)) {
+                    return '"' . $word . '"';
+                }
+                return $word;
+            }, $part);
+        }
+        $sql = implode('', $parts);
+
+        // Pass 2: Boolean = 1/0 and LIKE -> ILIKE (skip only '...' single-quoted string literals)
+        $parts2 = preg_split("/('(?:''|\\\\.|[^'])*')/", $sql, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts2 === false) {
+            return $sql;
+        }
+        $boolCol = '"?(?:is[A-Z][A-Za-z0-9_]*|emailVerified|verified|enabled|active|published|deleted|has[A-Z][A-Za-z0-9_]*)"?';
+        foreach ($parts2 as $i => $part) {
+            if ($i % 2 === 1) {
+                continue;
+            }
+            $part = preg_replace('/(' . $boolCol . ')\s*=\s*1\b/', '$1 = true', $part);
+            $part = preg_replace('/(' . $boolCol . ')\s*=\s*0\b/', '$1 = false', $part);
+            $part = preg_replace('/(' . $boolCol . ')\s*(?:!=|<>)\s*1\b/', '$1 = false', $part);
+            $part = preg_replace('/(' . $boolCol . ')\s*(?:!=|<>)\s*0\b/', '$1 = true', $part);
+            $part = preg_replace('/\bLIKE\b/', 'ILIKE', $part);
+            $parts2[$i] = $part;
+        }
+        return implode('', $parts2);
     }
 
     public static function fetch(string $sql, array $params = []): ?array
@@ -63,16 +152,18 @@ class Database
         if (!isset($data['id'])) {
             $data['id'] = self::cuid();
         }
-        $cols = array_map(fn($c) => "`$c`", array_keys($data));
+        $isPg = self::getDriver() === 'pgsql';
+        $q = $isPg ? '"' : '`';
+        $cols = array_map(fn($c) => "{$q}{$c}{$q}", array_keys($data));
         $placeholders = array_fill(0, count($data), '?');
         $sql = sprintf(
-            "INSERT INTO `%s` (%s) VALUES (%s)",
+            "INSERT INTO {$q}%s{$q} (%s) VALUES (%s)",
             $table,
             implode(', ', $cols),
             implode(', ', $placeholders)
         );
-        $vals = array_map(function ($v) {
-            if (is_bool($v)) return $v ? 1 : 0;
+        $vals = array_map(function ($v) use ($isPg) {
+            if (is_bool($v)) return $isPg ? $v : ($v ? 1 : 0);
             if (is_array($v) || is_object($v)) return json_encode($v, JSON_UNESCAPED_UNICODE);
             return $v;
         }, array_values($data));
@@ -83,16 +174,18 @@ class Database
     public static function updateById(string $table, string $id, array $data): int
     {
         if (empty($data)) return 0;
+        $isPg = self::getDriver() === 'pgsql';
+        $q = $isPg ? '"' : '`';
         $sets = [];
         $vals = [];
         foreach ($data as $k => $v) {
-            $sets[] = "`$k` = ?";
-            if (is_bool($v)) $vals[] = $v ? 1 : 0;
+            $sets[] = "{$q}{$k}{$q} = ?";
+            if (is_bool($v)) $vals[] = $isPg ? $v : ($v ? 1 : 0);
             elseif (is_array($v) || is_object($v)) $vals[] = json_encode($v, JSON_UNESCAPED_UNICODE);
             else $vals[] = $v;
         }
         $vals[] = $id;
-        $sql = sprintf("UPDATE `%s` SET %s WHERE `id` = ?", $table, implode(', ', $sets));
+        $sql = sprintf("UPDATE {$q}%s{$q} SET %s WHERE {$q}id{$q} = ?", $table, implode(', ', $sets));
         return self::execute($sql, $vals);
     }
 
