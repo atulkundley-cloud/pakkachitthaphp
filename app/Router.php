@@ -13,7 +13,15 @@ class Router
 
         // Health / Ping
         if ($path === '/api/health') {
-            Helpers::jsonResponse(['ok' => true, 'backend' => 'php-8.5', 'db' => Database::getDriver()]);
+            $hasUrl = (bool)(getenv('DATABASE_URL') ?: ($_ENV['DATABASE_URL'] ?? $_SERVER['DATABASE_URL'] ?? getenv('POSTGRES_URL') ?: ($_ENV['POSTGRES_URL'] ?? $_SERVER['POSTGRES_URL'] ?? '')));
+            $hasHost = (bool)(getenv('DB_HOST') ?: ($_ENV['DB_HOST'] ?? $_SERVER['DB_HOST'] ?? ''));
+            Helpers::jsonResponse([
+                'ok' => true,
+                'backend' => 'php-8.5',
+                'db' => Database::getDriver(),
+                'hasDatabaseUrl' => $hasUrl,
+                'hasDbHost' => $hasHost,
+            ]);
         }
 
         $routes = self::getRoutes();

@@ -14,6 +14,13 @@ $env = static function (string $key, ?string $default = null): ?string {
 };
 
 $databaseUrl = $env('DATABASE_URL') ?? $env('POSTGRES_URL') ?? $env('NEON_DATABASE_URL');
+if ($databaseUrl) {
+    $databaseUrl = trim($databaseUrl);
+    if (str_starts_with($databaseUrl, 'psql ')) {
+        $databaseUrl = trim(substr($databaseUrl, 5));
+    }
+    $databaseUrl = trim($databaseUrl, " \t\n\r\0\x0B'\"");
+}
 if ($databaseUrl && str_starts_with($databaseUrl, 'postgres')) {
     $parts = parse_url($databaseUrl);
     $query = [];
