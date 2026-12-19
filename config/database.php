@@ -6,4 +6,5 @@ return [
     'username' => getenv('DB_USER') ?: 'root',
     'password' => getenv('DB_PASS') !== false ? getenv('DB_PASS') : '',
     'charset' => 'utf8mb4',
+    'ssl' => filter_var(getenv('DB_SSL') ?: 'false', FILTER_VALIDATE_BOOLEAN),
 ];

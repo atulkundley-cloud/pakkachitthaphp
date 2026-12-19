@@ -18,11 +18,15 @@ class Database
             $cfg['database'],
             $cfg['charset']
         );
-        self::$pdo = new PDO($dsn, $cfg['username'], $cfg['password'], [
+        $options = [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
+        ];
+        if (!empty($cfg['ssl']) && defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
+            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+        }
+        self::$pdo = new PDO($dsn, $cfg['username'], $cfg['password'], $options);
         return self::$pdo;
     }
 
