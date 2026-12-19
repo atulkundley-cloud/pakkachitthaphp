@@ -5,6 +5,39 @@ class Database
 {
     private static ?PDO $pdo = null;
     private static ?string $driver = null;
+    private static array $tableColumnsCache = [];
+
+    public static function getTableColumns(string $table): array
+    {
+        if (isset(self::$tableColumnsCache[$table])) {
+            return self::$tableColumnsCache[$table];
+        }
+        try {
+            if (self::getDriver() === 'pgsql') {
+                $rows = self::fetchAll(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?",
+                    [$table]
+                );
+                $cols = array_map(fn($r) => (string)$r['column_name'], $rows);
+            } else {
+                $rows = self::fetchAll(
+                    "SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
+                    [$table]
+                );
+                $cols = array_map(fn($r) => (string)$r['COLUMN_NAME'], $rows);
+            }
+            self::$tableColumnsCache[$table] = $cols;
+            return $cols;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    public static function hasColumn(string $table, string $column): bool
+    {
+        $cols = self::getTableColumns($table);
+        return in_array($column, $cols, true);
+    }
 
     public static function getDriver(): string
     {
@@ -163,6 +196,10 @@ class Database
         if (!isset($data['id'])) {
             $data['id'] = self::cuid();
         }
+        $existingCols = self::getTableColumns($table);
+        if (!empty($existingCols)) {
+            $data = array_intersect_key($data, array_flip($existingCols));
+        }
         $isPg = self::getDriver() === 'pgsql';
         $q = $isPg ? '"' : '`';
         $cols = array_map(fn($c) => "{$q}{$c}{$q}", array_keys($data));
@@ -184,6 +221,11 @@ class Database
 
     public static function updateById(string $table, string $id, array $data): int
     {
+        if (empty($data)) return 0;
+        $existingCols = self::getTableColumns($table);
+        if (!empty($existingCols)) {
+            $data = array_intersect_key($data, array_flip($existingCols));
+        }
         if (empty($data)) return 0;
         $isPg = self::getDriver() === 'pgsql';
         $q = $isPg ? '"' : '`';

@@ -482,6 +482,9 @@ class AuthController
     public static function pinStatus(): void
     {
         $session = Auth::requireAuth();
+        if (!Database::hasColumn('User', 'securityPinHash')) {
+            Helpers::jsonResponse(['hasPin' => false]);
+        }
         $user = Database::fetch("SELECT `securityPinHash` FROM `User` WHERE `id` = ?", [$session['user']['id']]);
         Helpers::jsonResponse(['hasPin' => !empty($user['securityPinHash'])]);
     }
@@ -519,6 +522,9 @@ class AuthController
         }
 
         $session = Auth::requireAuth();
+        if (!Database::hasColumn('User', 'securityPinHash')) {
+            Helpers::jsonResponse(['verified' => true, 'hasPin' => false]);
+        }
         $user = Database::fetch("SELECT `securityPinHash` FROM `User` WHERE `id` = ?", [$session['user']['id']]);
 
         if ($action === 'set' || $action === 'setup') {

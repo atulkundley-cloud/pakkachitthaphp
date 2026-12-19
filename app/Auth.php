@@ -88,18 +88,19 @@ class Auth
             return null;
         }
 
+        $pinCol = Database::hasColumn('User', 'securityPinHash') ? 'u.securityPinHash AS u_securityPinHash' : 'NULL AS u_securityPinHash';
         $session = Database::fetch(
             "SELECT s.*, u.id AS u_id, u.email AS u_email, u.name AS u_name, u.phone AS u_phone,
                     u.platformRole AS u_platformRole, u.isDemo AS u_isDemo, u.isSuspended AS u_isSuspended,
                     u.preferredLanguage AS u_preferredLanguage, u.avatarUrl AS u_avatarUrl,
                     u.upiId AS u_upiId, u.upiQrImageUrl AS u_upiQrImageUrl,
-                    u.upiBeneficiaryName AS u_upiBeneficiaryName, u.securityPinHash AS u_securityPinHash,
+                    u.upiBeneficiaryName AS u_upiBeneficiaryName, {$pinCol},
                     u.createdAt AS u_createdAt
              FROM `Session` s
              JOIN `User` u ON u.id = s.userId
-             WHERE s.sessionToken = ? AND s.expiresAt > UTC_TIMESTAMP(3)
+             WHERE s.sessionToken = ? AND s.expiresAt > ?
              LIMIT 1",
-            [$token]
+            [$token, Database::now()]
         );
 
         if (!$session || !empty($session['u_isSuspended'])) {
@@ -122,9 +123,10 @@ class Auth
             'createdAt' => Database::toIso($session['u_createdAt']),
         ];
 
+        $bizCatCol = Database::hasColumn('Business', 'businessCategory') ? 'b.businessCategory AS b_businessCategory' : 'NULL AS b_businessCategory';
         $membershipsRaw = Database::fetchAll(
             "SELECT bm.*, b.id AS b_id, b.name AS b_name, b.legalName AS b_legalName, b.tradeType AS b_tradeType,
-                    b.businessCategory AS b_businessCategory, b.gstin AS b_gstin, b.city AS b_city, b.state AS b_state,
+                    {$bizCatCol}, b.gstin AS b_gstin, b.city AS b_city, b.state AS b_state,
                     b.currency AS b_currency, b.logoUrl AS b_logoUrl, b.isDemo AS b_isDemo
              FROM `BusinessMembership` bm
              JOIN `Business` b ON b.id = bm.businessId
@@ -231,7 +233,7 @@ class Auth
         if (!$activeBusiness && $targetBusinessId) {
             $acc = Database::fetch(
                 "SELECT aba.*, b.id AS b_id, b.name AS b_name, b.legalName AS b_legalName, b.tradeType AS b_tradeType,
-                        b.businessCategory AS b_businessCategory, b.gstin AS b_gstin, b.city AS b_city, b.state AS b_state,
+                        {$bizCatCol}, b.gstin AS b_gstin, b.city AS b_city, b.state AS b_state,
                         b.currency AS b_currency, b.logoUrl AS b_logoUrl, b.isDemo AS b_isDemo
                  FROM `AccountantBusinessAccess` aba
                  JOIN `Business` b ON b.id = aba.businessId
