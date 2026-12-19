@@ -39,6 +39,17 @@ class Database
                 $cfg['database'],
                 $sslmode
             );
+            $optionsParam = trim((string)($cfg['options'] ?? ''));
+            if ($optionsParam === '' && str_contains((string)$cfg['host'], '.neon.tech')) {
+                $firstLabel = explode('.', (string)$cfg['host'])[0];
+                $endpointId = preg_replace('/-pooler$/', '', $firstLabel);
+                if ($endpointId !== '') {
+                    $optionsParam = 'endpoint=' . $endpointId;
+                }
+            }
+            if ($optionsParam !== '') {
+                $dsn .= ";options='" . str_replace("'", "\\'", $optionsParam) . "'";
+            }
         } else {
             $dsn = sprintf(
                 'mysql:host=%s;port=%d;dbname=%s;charset=%s',

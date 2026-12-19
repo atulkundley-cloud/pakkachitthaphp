@@ -37,6 +37,7 @@ if ($databaseUrl && str_starts_with($databaseUrl, 'postgres')) {
         'charset' => 'utf8',
         'ssl' => true,
         'sslmode' => $query['sslmode'] ?? 'require',
+        'options' => $query['options'] ?? '',
     ];
 }
 
