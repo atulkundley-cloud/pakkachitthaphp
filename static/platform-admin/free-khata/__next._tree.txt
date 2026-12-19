@@ -1,0 +1,7 @@
+:HL["/_next/static/chunks/07mv80xmu-v-s.css","style"]
+:HL["/_next/static/chunks/391w_wg3t-pkc.css","style"]
+:HL["/_next/static/media/5f7025a340c0f0da-s.p.27fa3ydrbgk29.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+3:[["children",{"s":"__PAGE__","h":160}]]
+2:[["children",{"s":"free-khata","h":96,"c":"$Q3"}]]
+1:[["children",{"s":"platform-admin","h":96,"c":"$Q2"}]]
+0:{"b":"F0elEG0pEZ522XVzgaWam","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
