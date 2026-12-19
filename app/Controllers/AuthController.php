@@ -709,7 +709,7 @@ class AuthController
         ]);
         $tokenResp = curl_exec($ch);
         $tokenHttp = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         $tokens = json_decode((string)$tokenResp, true);
 
         if ($tokenHttp >= 400 || empty($tokens['access_token'])) {
@@ -726,7 +726,7 @@ class AuthController
         ]);
         $profResp = curl_exec($ch2);
         $profHttp = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
-        curl_close($ch2);
+        unset($ch2);
         $profile = json_decode((string)$profResp, true);
 
         if ($profHttp >= 400 || empty($profile['email']) || empty($profile['email_verified'])) {
