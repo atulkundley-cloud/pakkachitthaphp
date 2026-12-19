@@ -66,15 +66,18 @@ class ReportsController
 
         $monthlyTrend = [];
         for ($m = 5; $m >= 0; $m--) {
-            $ym = gmdate('Y-m', strtotime("-{$m} months"));
-            $mLabel = gmdate('M Y', strtotime("-{$m} months"));
+            $ts = strtotime("-{$m} months");
+            $ym = gmdate('Y-m', $ts);
+            $mLabel = gmdate('M Y', $ts);
+            $mStart = $ym . '-01 00:00:00.000';
+            $mEnd = gmdate('Y-m-t', strtotime($ym . '-01')) . ' 23:59:59.999';
             $mSales = (float)Database::fetchColumn(
-                "SELECT COALESCE(SUM(CASE WHEN status != 'CANCELLED' THEN total ELSE 0 END), 0) FROM `Invoice` WHERE businessId = ? AND invoiceDate LIKE ?",
-                [$bizId, $ym . '%']
+                "SELECT COALESCE(SUM(CASE WHEN status != 'CANCELLED' THEN total ELSE 0 END), 0) FROM `Invoice` WHERE businessId = ? AND invoiceDate >= ? AND invoiceDate <= ?",
+                [$bizId, $mStart, $mEnd]
             );
             $mColl = (float)Database::fetchColumn(
-                "SELECT COALESCE(SUM(amount), 0) FROM `Payment` WHERE businessId = ? AND paymentDate LIKE ?",
-                [$bizId, $ym . '%']
+                "SELECT COALESCE(SUM(amount), 0) FROM `Payment` WHERE businessId = ? AND paymentDate >= ? AND paymentDate <= ?",
+                [$bizId, $mStart, $mEnd]
             );
             $monthlyTrend[] = ['month' => $ym, 'label' => $mLabel, 'sales' => round($mSales, 2), 'collections' => round($mColl, 2)];
         }
