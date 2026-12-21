@@ -324,6 +324,7 @@ class Router
             ['GET',  '/api/platform-admin/free-khata', fn() => PlatformAdminController::freeKhataStats()],
             ['GET',  '/api/platform-admin/restaurant', fn() => PlatformAdminController::restaurantControl()],
             ['PUT',  '/api/platform-admin/restaurant', fn() => PlatformAdminController::saveRestaurantControl()],
+            ['POST', '/api/platform-admin/restaurant', fn() => PlatformAdminController::saveRestaurantControl()],
             ['GET',  '/api/platform-admin/reports', fn() => PlatformAdminController::reports()],
             ['GET',  '/api/platform-admin/settings', fn() => PlatformAdminController::getSettings()],
             ['PUT',  '/api/platform-admin/settings', fn() => PlatformAdminController::saveSettings()],

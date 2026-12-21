@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,555760,t=>{"use strict";var a=t.i(843476),e=t.i(901726);t.s(["default",0,function(){return(0,a.jsx)(e.f,{backHref:"/free-khata",backLabel:"Back to Personal Khata"})}])}]);

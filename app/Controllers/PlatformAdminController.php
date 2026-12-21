@@ -369,15 +369,30 @@ class PlatformAdminController
         Helpers::jsonResponse(['success' => true, 'stats' => ['contacts' => $contacts, 'transactions' => $txns, 'users' => $users]]);
     }
 
+    private static function getDefaultPlatformCategoryControl(): array
+    {
+        return [
+            'restaurantModuleEnabled' => true,
+            'enabledGeneralCategories' => [
+                'Retail & Wholesale',
+                'Electronics & Hardware',
+                'Garments & Apparel',
+                'FMCG & Kirana',
+                'Pharmacy & Healthcare',
+                'Automobile & Spare Parts',
+                'Building Materials & Steel',
+                'Services & Consulting',
+            ],
+            'enabledSubcategories' => ['Restaurant', 'Cafe', 'Fast Food Outlet', 'Cloud Kitchen', 'Bakery', 'Food Court', 'Sweet Shop', 'Hotel Restaurant'],
+            'enabledPlans' => ['FREE_TRIAL', 'STARTER', 'GROWTH', 'GROWTH_PRO', 'SCALE', 'ENTERPRISE'],
+        ];
+    }
+
     public static function restaurantControl(): void
     {
         Auth::requireSuperAdmin();
         $row = Database::fetch("SELECT `value` FROM `PlatformSetting` WHERE `key` = 'restaurant_platform_control' LIMIT 1");
-        $defaultRc = [
-            'restaurantModuleEnabled' => true,
-            'enabledSubcategories' => ['Restaurant', 'Cafe', 'Fast Food Outlet', 'Cloud Kitchen', 'Bakery', 'Food Court', 'Sweet Shop', 'Hotel Restaurant'],
-            'enabledPlans' => ['FREE_TRIAL', 'STARTER', 'GROWTH', 'GROWTH_PRO', 'SCALE', 'ENTERPRISE'],
-        ];
+        $defaultRc = self::getDefaultPlatformCategoryControl();
         $parsed = $row ? json_decode((string)$row['value'], true) : null;
         $ctrl = is_array($parsed) ? array_merge($defaultRc, $parsed) : $defaultRc;
         Helpers::jsonResponse(['success' => true, 'control' => $ctrl]);
@@ -388,14 +403,22 @@ class PlatformAdminController
         Auth::requireSuperAdmin();
         $body = Helpers::getJsonBody();
         $now = Database::now();
-        $val = json_encode($body, JSON_UNESCAPED_UNICODE);
-        $existing = Database::fetch("SELECT id FROM `PlatformSetting` WHERE `key` = 'restaurant_platform_control' LIMIT 1");
+        $existing = Database::fetch("SELECT id, `value` FROM `PlatformSetting` WHERE `key` = 'restaurant_platform_control' LIMIT 1");
+        $current = self::getDefaultPlatformCategoryControl();
+        if ($existing && !empty($existing['value'])) {
+            $decoded = json_decode((string)$existing['value'], true);
+            if (is_array($decoded)) {
+                $current = array_merge($current, $decoded);
+            }
+        }
+        $merged = array_merge($current, $body);
+        $val = json_encode($merged, JSON_UNESCAPED_UNICODE);
         if ($existing) {
             Database::updateById('PlatformSetting', $existing['id'], ['value' => $val, 'updatedAt' => $now]);
         } else {
             Database::insert('PlatformSetting', ['id' => Database::cuid(), 'key' => 'restaurant_platform_control', 'value' => $val, 'updatedAt' => $now]);
         }
-        Helpers::jsonResponse(['success' => true, 'control' => $body]);
+        Helpers::jsonResponse(['success' => true, 'control' => $merged]);
     }
 
     public static function reports(): void
