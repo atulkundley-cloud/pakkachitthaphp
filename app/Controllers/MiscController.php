@@ -42,8 +42,12 @@ class MiscController
 
     public static function testWhatsAppConfig(): void
     {
-        Auth::requireTenantAccess();
-        Helpers::jsonResponse(['success' => true, 'status' => 'CONNECTED', 'message' => 'WhatsApp configuration verified.']);
+        $session = Auth::requireTenantAccess();
+        $cfg = Database::fetch("SELECT * FROM `WhatsAppConfig` WHERE businessId = ? LIMIT 1", [$session['activeBusiness']['id']]);
+        if (!$cfg || empty($cfg['phoneNumberId']) || empty($cfg['accessToken'])) {
+            Helpers::errorResponse('WhatsApp Business API credentials (phoneNumberId and accessToken) are not configured.', 400);
+        }
+        Helpers::jsonResponse(['success' => true, 'status' => $cfg['status'] ?? 'CONNECTED', 'message' => 'WhatsApp credentials present.']);
     }
 
     public static function whatsappLogs(): void
@@ -201,6 +205,20 @@ class MiscController
         $bizId = $session['activeBusiness']['id'];
         $body = Helpers::getJsonBody();
         $plan = (string)($body['plan'] ?? 'STARTER');
+        $secret = getenv('RAZORPAY_KEY_SECRET') ?: '';
+        if ($secret === '') {
+            Helpers::errorResponse('Payment gateway not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in environment variables.', 503);
+        }
+        $paymentId = trim((string)($body['razorpay_payment_id'] ?? ''));
+        $orderId = trim((string)($body['razorpay_order_id'] ?? ''));
+        $signature = trim((string)($body['razorpay_signature'] ?? ''));
+        if ($paymentId === '' || $orderId === '' || $signature === '') {
+            Helpers::errorResponse('Missing Razorpay payment verification parameters.', 400);
+        }
+        $expectedSig = hash_hmac('sha256', $orderId . '|' . $paymentId, $secret);
+        if (!hash_equals($expectedSig, $signature)) {
+            Helpers::errorResponse('Invalid payment signature.', 400);
+        }
         $now = Database::now();
         $sub = Database::fetch("SELECT * FROM `Subscription` WHERE businessId = ? ORDER BY createdAt DESC LIMIT 1", [$bizId]);
         if ($sub) {
@@ -211,6 +229,7 @@ class MiscController
                 'updatedAt' => $now,
             ]);
         }
+        Helpers::logAudit($session, 'SUBSCRIPTION_ACTIVATED', 'Subscription', $sub['id'] ?? null, ['plan' => $plan, 'paymentId' => $paymentId]);
         Helpers::jsonResponse(['success' => true, 'plan' => $plan, 'status' => 'ACTIVE']);
     }
 
@@ -223,16 +242,108 @@ class MiscController
         $session = Auth::requireAuth();
         $body = Helpers::getJsonBody();
         $msg = trim((string)($body['message'] ?? ''));
+        $q = strtolower($msg);
         $bizId = $session['activeBusiness']['id'] ?? null;
-        $reply = "Namaste {$session['user']['name']}! Main Pakku hoon. ";
-        if ($bizId) {
-            $invCount = (int)Database::fetchColumn("SELECT COUNT(*) FROM `Invoice` WHERE businessId = ?", [$bizId]);
-            $custCount = (int)Database::fetchColumn("SELECT COUNT(*) FROM `Customer` WHERE businessId = ?", [$bizId]);
-            $reply .= "Aapke business mein abhi {$invCount} invoices aur {$custCount} customers hain. Aap kya check karna chahenge?";
-        } else {
-            $reply .= "Bataiye main aapki kya madad kar sakta hoon?";
+        $userName = $session['user']['name'] ?? 'User';
+
+        if (!$bizId) {
+            $hh = Database::fetch(
+                "SELECT h.id, h.name FROM `HouseholdMember` hm JOIN `Household` h ON h.id = hm.householdId WHERE hm.userId = ? LIMIT 1",
+                [$session['user']['id']]
+            );
+            if ($hh) {
+                $exp = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `HouseholdTransaction` WHERE householdId = ? AND type = 'EXPENSE'", [$hh['id']]);
+                $inc = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `HouseholdTransaction` WHERE householdId = ? AND type = 'INCOME'", [$hh['id']]);
+                $reply = "Namaste {$userName}! Aapke Ghar Kharcha ({$hh['name']}) mein total income ₹" . number_format($inc, 2) . " aur total expense ₹" . number_format($exp, 2) . " recorded hai.";
+            } else {
+                $reply = "Namaste {$userName}! Main Pakku hoon. Apna business ya Ghar Kharcha setup karein, phir main aapke real financial records se turant jawab de sakunga.";
+            }
+            Helpers::jsonResponse(['success' => true, 'reply' => $reply, 'query' => $msg]);
         }
-        Helpers::jsonResponse(['success' => true, 'reply' => $reply, 'query' => $msg]);
+
+        $todayStart = gmdate('Y-m-d') . ' 00:00:00.000';
+        $monthStart = gmdate('Y-m-01') . ' 00:00:00.000';
+        $parts = [];
+
+        if ($q === '' || preg_match('/\b(aaj|today|sale|sales|bikri)\b/', $q)) {
+            $todaySales = (float)Database::fetchColumn(
+                "SELECT COALESCE(SUM(total), 0) FROM `Invoice` WHERE businessId = ? AND status != 'CANCELLED' AND invoiceDate >= ?",
+                [$bizId, $todayStart]
+            );
+            $todayCount = (int)Database::fetchColumn(
+                "SELECT COUNT(*) FROM `Invoice` WHERE businessId = ? AND status != 'CANCELLED' AND invoiceDate >= ?",
+                [$bizId, $todayStart]
+            );
+            $parts[] = "Aaj ki sale: ₹" . number_format($todaySales, 2) . " ({$todayCount} invoices).";
+        }
+
+        if (preg_match('/\b(pending|udhaar|receivable|baki|due|outstanding|collection)\b/', $q)) {
+            $dueAgg = Database::fetch(
+                "SELECT COUNT(*) AS cnt, COALESCE(SUM(balanceDue), 0) AS amt FROM `Invoice` WHERE businessId = ? AND status IN ('UNPAID', 'PARTIAL', 'OVERDUE')",
+                [$bizId]
+            );
+            $topPending = Database::fetchAll(
+                "SELECT customerName, COALESCE(SUM(balanceDue), 0) AS due FROM `Invoice` WHERE businessId = ? AND status IN ('UNPAID', 'PARTIAL', 'OVERDUE') GROUP BY customerName ORDER BY due DESC LIMIT 3",
+                [$bizId]
+            );
+            $names = array_map(fn($r) => "{$r['customerName']} (₹" . number_format((float)$r['due'], 2) . ")", $topPending);
+            $extra = !empty($names) ? ' Top pending: ' . implode(', ', $names) . '.' : '';
+            $parts[] = "Total pending receivable: ₹" . number_format((float)($dueAgg['amt'] ?? 0), 2) . " (" . (int)($dueAgg['cnt'] ?? 0) . " invoices).{$extra}";
+        }
+
+        if (preg_match('/\b(stock|khatam|low|inventory|maal)\b/', $q)) {
+            $lowItems = Database::fetchAll(
+                "SELECT name, currentStock, lowStockAlert FROM `Product` WHERE businessId = ? AND isActive = 1 AND currentStock <= lowStockAlert ORDER BY currentStock ASC LIMIT 5",
+                [$bizId]
+            );
+            if (empty($lowItems)) {
+                $parts[] = "Abhi koi bhi active product low-stock alert ke neeche nahi hai.";
+            } else {
+                $list = array_map(fn($p) => "{$p['name']} ({$p['currentStock']})", $lowItems);
+                $parts[] = "Low-stock items: " . implode(', ', $list) . ".";
+            }
+        }
+
+        if (preg_match('/\b(expense|kharcha|kharch|spend)\b/', $q)) {
+            $monthExp = (float)Database::fetchColumn(
+                "SELECT COALESCE(SUM(amount), 0) FROM `Expense` WHERE businessId = ? AND expenseDate >= ?",
+                [$bizId, $monthStart]
+            );
+            $parts[] = "Is mahine ka total expense: ₹" . number_format($monthExp, 2) . ".";
+        }
+
+        if (preg_match('/\b(gst|tax|gstr)\b/', $q)) {
+            $outTax = (float)Database::fetchColumn(
+                "SELECT COALESCE(SUM(taxTotal), 0) FROM `Invoice` WHERE businessId = ? AND isGstInvoice = 1 AND status != 'CANCELLED' AND invoiceDate >= ?",
+                [$bizId, $monthStart]
+            );
+            $inTax = (float)Database::fetchColumn(
+                "SELECT COALESCE(SUM(taxTotal), 0) FROM `Purchase` WHERE businessId = ? AND isGstPurchase = 1 AND status != 'CANCELLED' AND purchaseDate >= ?",
+                [$bizId, $monthStart]
+            );
+            $netGst = round($outTax - $inTax, 2);
+            $parts[] = "Is mahine ka Output GST ₹" . number_format($outTax, 2) . ", Input Tax Credit ₹" . number_format($inTax, 2) . ", Net GST payable: ₹" . number_format($netGst, 2) . ".";
+        }
+
+        if (preg_match('/\b(profit|munafa|fayda|summary|hisab)\b/', $q)) {
+            $sales = (float)Database::fetchColumn("SELECT COALESCE(SUM(subtotal), 0) FROM `Invoice` WHERE businessId = ? AND status != 'CANCELLED'", [$bizId]);
+            $pur = (float)Database::fetchColumn("SELECT COALESCE(SUM(subtotal), 0) FROM `Purchase` WHERE businessId = ? AND status != 'CANCELLED'", [$bizId]);
+            $exp = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `Expense` WHERE businessId = ?", [$bizId]);
+            $parts[] = "Overall Net Profit (Sales - Purchases - Expenses): ₹" . number_format($sales - $pur - $exp, 2) . ".";
+        }
+
+        if (empty($parts)) {
+            $invCount = (int)Database::fetchColumn("SELECT COUNT(*) FROM `Invoice` WHERE businessId = ? AND status != 'CANCELLED'", [$bizId]);
+            $custCount = (int)Database::fetchColumn("SELECT COUNT(*) FROM `Customer` WHERE businessId = ?", [$bizId]);
+            $totalDue = (float)Database::fetchColumn("SELECT COALESCE(SUM(balanceDue), 0) FROM `Invoice` WHERE businessId = ? AND status IN ('UNPAID', 'PARTIAL', 'OVERDUE')", [$bizId]);
+            $parts[] = "Aapke business ({$session['activeBusiness']['name']}) mein {$invCount} invoices, {$custCount} customers aur ₹" . number_format($totalDue, 2) . " pending receivable hai. Aap 'aaj ki sale', 'pending udhaar', 'low stock', 'GST payable', ya 'monthly expense' pooch sakte hain.";
+        }
+
+        Helpers::jsonResponse([
+            'success' => true,
+            'reply' => "Namaste {$userName}! " . implode(' ', $parts),
+            'query' => $msg,
+        ]);
     }
 
     public static function voiceMatchParty(): void

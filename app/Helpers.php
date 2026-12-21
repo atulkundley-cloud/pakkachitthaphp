@@ -123,4 +123,28 @@ class Helpers
         $expected = self::makeShareSig($type, $entityId, $businessId);
         return hash_equals($expected, $sig);
     }
+
+    public static function logAudit(array $session, string $action, string $entityType, ?string $entityId = null, array $meta = []): void
+    {
+        try {
+            $bizId = $session['activeBusiness']['id'] ?? null;
+            $actorId = $session['user']['id'] ?? null;
+            if (!$bizId || !$actorId) {
+                return;
+            }
+            Database::insert('AuditEvent', [
+                'id' => Database::cuid(),
+                'businessId' => $bizId,
+                'actorUserId' => $actorId,
+                'action' => $action,
+                'entityType' => $entityType,
+                'entityId' => $entityId,
+                'metadata' => !empty($meta) ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null,
+                'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? null,
+                'createdAt' => Database::now(),
+            ]);
+        } catch (Throwable) {
+            // Audit logging must never break primary business transactions
+        }
+    }
 }

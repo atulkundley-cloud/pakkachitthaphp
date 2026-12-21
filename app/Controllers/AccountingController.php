@@ -168,39 +168,88 @@ class AccountingController
 
     public static function createVoucher(): void
     {
-        $session = Auth::requireTenantAccess();
+        $session = Auth::requirePermission('VOUCHERS_POST');
         $bizId = $session['activeBusiness']['id'];
         $body = Helpers::getJsonBody();
         $entries = $body['entries'] ?? [];
-        if (count($entries) < 2) Helpers::errorResponse('At least 2 voucher entries required.', 400);
-        $now = Database::now();
-        $totalDr = 0.0;
-        foreach ($entries as $e) $totalDr += (float)($e['debit'] ?? 0);
-        $vId = Database::insert('Voucher', [
-            'id' => Database::cuid(),
-            'businessId' => $bizId,
-            'branchId' => $session['activeBusiness']['activeBranchId'] ?? null,
-            'voucherNumber' => $body['voucherNumber'] ?? ('VCH-' . date('ymd') . '-' . rand(100, 999)),
-            'voucherType' => $body['voucherType'] ?? 'JOURNAL',
-            'voucherDate' => !empty($body['voucherDate']) ? gmdate('Y-m-d H:i:s.000', strtotime((string)$body['voucherDate'])) : $now,
-            'narration' => $body['narration'] ?? null,
-            'totalAmount' => round($totalDr, 2),
-            'status' => 'POSTED',
-            'createdByUserId' => $session['user']['id'],
-            'createdAt' => $now,
-            'updatedAt' => $now,
-        ]);
-        foreach ($entries as $e) {
-            Database::insert('VoucherEntry', [
-                'id' => Database::cuid(),
-                'voucherId' => $vId,
-                'ledgerId' => $e['ledgerId'] ?? '',
-                'debit' => (float)($e['debit'] ?? 0),
-                'credit' => (float)($e['credit'] ?? 0),
-                'narration' => $e['narration'] ?? null,
-            ]);
+        if (!is_array($entries) || count($entries) < 2) {
+            Helpers::errorResponse('At least 2 voucher entries required.', 400);
         }
-        Helpers::jsonResponse(['success' => true, 'voucher' => Database::fetch("SELECT * FROM `Voucher` WHERE id = ?", [$vId])], 201);
+
+        $totalDr = 0.0;
+        $totalCr = 0.0;
+        $cleanEntries = [];
+        foreach ($entries as $e) {
+            $ledgerId = trim((string)($e['ledgerId'] ?? ''));
+            $dr = round((float)($e['debit'] ?? 0), 2);
+            $cr = round((float)($e['credit'] ?? 0), 2);
+            if ($ledgerId === '') {
+                Helpers::errorResponse('Each voucher entry requires a valid ledgerId.', 400);
+            }
+            if ($dr < 0 || $cr < 0 || ($dr > 0 && $cr > 0) || ($dr == 0.0 && $cr == 0.0)) {
+                Helpers::errorResponse('Each entry must have either a positive debit or a positive credit.', 400);
+            }
+            $totalDr += $dr;
+            $totalCr += $cr;
+            $cleanEntries[] = [
+                'ledgerId' => $ledgerId,
+                'debit' => $dr,
+                'credit' => $cr,
+                'narration' => $e['narration'] ?? null,
+            ];
+        }
+
+        $totalDr = round($totalDr, 2);
+        $totalCr = round($totalCr, 2);
+        if ($totalDr <= 0 || abs($totalDr - $totalCr) > 0.009) {
+            Helpers::errorResponse("Unbalanced voucher: Total Debit ({$totalDr}) must equal Total Credit ({$totalCr}).", 400);
+        }
+
+        $now = Database::now();
+        Database::beginTransaction();
+        try {
+            $vId = Database::insert('Voucher', [
+                'id' => Database::cuid(),
+                'businessId' => $bizId,
+                'branchId' => $session['activeBusiness']['activeBranchId'] ?? null,
+                'voucherNumber' => $body['voucherNumber'] ?? ('VCH-' . gmdate('ymd') . '-' . random_int(100, 999)),
+                'voucherType' => $body['voucherType'] ?? 'JOURNAL',
+                'voucherDate' => !empty($body['voucherDate']) ? gmdate('Y-m-d H:i:s.000', strtotime((string)$body['voucherDate'])) : $now,
+                'narration' => $body['narration'] ?? null,
+                'totalAmount' => $totalDr,
+                'status' => 'POSTED',
+                'createdByUserId' => $session['user']['id'],
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]);
+
+            foreach ($cleanEntries as $ce) {
+                $ledger = Database::fetch("SELECT id, nature, currentBalance FROM `Ledger` WHERE id = ? AND businessId = ?", [$ce['ledgerId'], $bizId]);
+                if (!$ledger) {
+                    throw new RuntimeException('Referenced ledger not found in this business.');
+                }
+                Database::insert('VoucherEntry', [
+                    'id' => Database::cuid(),
+                    'voucherId' => $vId,
+                    'ledgerId' => $ce['ledgerId'],
+                    'debit' => $ce['debit'],
+                    'credit' => $ce['credit'],
+                    'narration' => $ce['narration'],
+                ]);
+                $delta = strtoupper((string)$ledger['nature']) === 'CREDIT'
+                    ? ($ce['credit'] - $ce['debit'])
+                    : ($ce['debit'] - $ce['credit']);
+                $newBal = round((float)$ledger['currentBalance'] + $delta, 2);
+                Database::updateById('Ledger', $ce['ledgerId'], ['currentBalance' => $newBal, 'updatedAt' => $now]);
+            }
+
+            Database::commit();
+            Helpers::logAudit($session, 'VOUCHER_POSTED', 'Voucher', $vId, ['totalAmount' => $totalDr]);
+            Helpers::jsonResponse(['success' => true, 'voucher' => Database::fetch("SELECT * FROM `Voucher` WHERE id = ?", [$vId])], 201);
+        } catch (Throwable $e) {
+            Database::rollBack();
+            Helpers::errorResponse($e->getMessage(), 400);
+        }
     }
 
     public static function showVoucher(string $id): void
@@ -217,37 +266,190 @@ class AccountingController
 
     public static function deleteVoucher(string $id): void
     {
-        $session = Auth::requireTenantAccess();
-        Database::execute("DELETE FROM `VoucherEntry` WHERE voucherId = ?", [$id]);
-        Database::execute("DELETE FROM `Voucher` WHERE id = ? AND businessId = ?", [$id, $session['activeBusiness']['id']]);
-        Helpers::jsonResponse(['success' => true]);
+        $session = Auth::requirePermission('VOUCHERS_POST');
+        $bizId = $session['activeBusiness']['id'];
+        $v = Database::fetch("SELECT * FROM `Voucher` WHERE id = ? AND businessId = ?", [$id, $bizId]);
+        if (!$v) Helpers::errorResponse('Voucher not found.', 404);
+        if (($v['status'] ?? '') === 'REVERSED') {
+            Helpers::errorResponse('Voucher has already been reversed.', 400);
+        }
+
+        $entries = Database::fetchAll("SELECT * FROM `VoucherEntry` WHERE voucherId = ?", [$id]);
+        $now = Database::now();
+        Database::beginTransaction();
+        try {
+            $revId = Database::insert('Voucher', [
+                'id' => Database::cuid(),
+                'businessId' => $bizId,
+                'branchId' => $v['branchId'] ?? null,
+                'voucherNumber' => 'REV-' . ($v['voucherNumber'] ?? $id),
+                'voucherType' => 'JOURNAL',
+                'voucherDate' => $now,
+                'narration' => 'Reversal of ' . ($v['voucherNumber'] ?? $id),
+                'totalAmount' => (float)($v['totalAmount'] ?? 0),
+                'status' => 'POSTED',
+                'createdByUserId' => $session['user']['id'],
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]);
+            foreach ($entries as $e) {
+                $revDr = (float)$e['credit'];
+                $revCr = (float)$e['debit'];
+                Database::insert('VoucherEntry', [
+                    'id' => Database::cuid(),
+                    'voucherId' => $revId,
+                    'ledgerId' => $e['ledgerId'],
+                    'debit' => $revDr,
+                    'credit' => $revCr,
+                    'narration' => 'Reversal entry',
+                ]);
+                $ledger = Database::fetch("SELECT id, nature, currentBalance FROM `Ledger` WHERE id = ? AND businessId = ?", [$e['ledgerId'], $bizId]);
+                if ($ledger) {
+                    $delta = strtoupper((string)$ledger['nature']) === 'CREDIT'
+                        ? ($revCr - $revDr)
+                        : ($revDr - $revCr);
+                    Database::updateById('Ledger', $ledger['id'], [
+                        'currentBalance' => round((float)$ledger['currentBalance'] + $delta, 2),
+                        'updatedAt' => $now,
+                    ]);
+                }
+            }
+            Database::updateById('Voucher', $id, ['status' => 'REVERSED', 'updatedAt' => $now]);
+            Database::commit();
+            Helpers::logAudit($session, 'VOUCHER_REVERSED', 'Voucher', $id, ['reversalVoucherId' => $revId]);
+            Helpers::jsonResponse(['success' => true, 'reversed' => true, 'reversalVoucherId' => $revId]);
+        } catch (Throwable $e) {
+            Database::rollBack();
+            Helpers::errorResponse($e->getMessage(), 400);
+        }
     }
 
     public static function dayBook(): void { self::listVouchers(); }
 
     public static function trialBalance(): void
     {
-        $session = Auth::requireTenantAccess();
-        $ledgers = Database::fetchAll("SELECT id, name, nature, openingBalance, currentBalance FROM `Ledger` WHERE businessId = ?", [$session['activeBusiness']['id']]);
-        Helpers::jsonResponse(['success' => true, 'rows' => $ledgers, 'ledgers' => $ledgers]);
+        $session = Auth::requirePermission('ACCOUNTING_VIEW');
+        $ledgers = Database::fetchAll(
+            "SELECT l.id, l.name, l.code, l.nature, l.openingBalance, l.currentBalance, g.name AS groupName, g.type AS groupType
+             FROM `Ledger` l LEFT JOIN `AccountingGroup` g ON g.id = l.groupId
+             WHERE l.businessId = ? ORDER BY l.name ASC",
+            [$session['activeBusiness']['id']]
+        );
+        $totalDebit = 0.0;
+        $totalCredit = 0.0;
+        foreach ($ledgers as &$l) {
+            $l = Helpers::castNumbers($l, ['openingBalance', 'currentBalance']);
+            if (strtoupper((string)$l['nature']) === 'CREDIT') {
+                $totalCredit += (float)$l['currentBalance'];
+            } else {
+                $totalDebit += (float)$l['currentBalance'];
+            }
+        }
+        Helpers::jsonResponse([
+            'success' => true,
+            'rows' => $ledgers,
+            'ledgers' => $ledgers,
+            'totals' => [
+                'debit' => round($totalDebit, 2),
+                'credit' => round($totalCredit, 2),
+                'balanced' => abs($totalDebit - $totalCredit) < 0.01,
+            ],
+        ]);
     }
 
-    public static function profitLoss(): void { ReportsController::summary(); }
-    public static function balanceSheet(): void { self::trialBalance(); }
-    public static function cashFlow(): void { ReportsController::summary(); }
+    public static function profitLoss(): void
+    {
+        $session = Auth::requirePermission('ACCOUNTING_VIEW');
+        $bizId = $session['activeBusiness']['id'];
+        $sales = (float)Database::fetchColumn("SELECT COALESCE(SUM(CASE WHEN status != 'CANCELLED' THEN subtotal ELSE 0 END), 0) FROM `Invoice` WHERE businessId = ?", [$bizId]);
+        $purchases = (float)Database::fetchColumn("SELECT COALESCE(SUM(CASE WHEN status != 'CANCELLED' THEN subtotal ELSE 0 END), 0) FROM `Purchase` WHERE businessId = ?", [$bizId]);
+        $expenses = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `Expense` WHERE businessId = ?", [$bizId]);
+        $grossProfit = round($sales - $purchases, 2);
+        $netProfit = round($grossProfit - $expenses, 2);
+        Helpers::jsonResponse([
+            'success' => true,
+            'profitLoss' => [
+                'revenue' => round($sales, 2),
+                'costOfGoodsSold' => round($purchases, 2),
+                'grossProfit' => $grossProfit,
+                'operatingExpenses' => round($expenses, 2),
+                'netProfit' => $netProfit,
+            ],
+        ]);
+    }
+
+    public static function balanceSheet(): void
+    {
+        $session = Auth::requirePermission('ACCOUNTING_VIEW');
+        $ledgers = Database::fetchAll(
+            "SELECT l.id, l.name, l.nature, l.currentBalance, g.type AS groupType
+             FROM `Ledger` l LEFT JOIN `AccountingGroup` g ON g.id = l.groupId
+             WHERE l.businessId = ?",
+            [$session['activeBusiness']['id']]
+        );
+        $assets = 0.0; $liabilities = 0.0; $equity = 0.0;
+        foreach ($ledgers as &$l) {
+            $l['currentBalance'] = (float)$l['currentBalance'];
+            $t = strtoupper((string)($l['groupType'] ?? ''));
+            if ($t === 'ASSET') $assets += $l['currentBalance'];
+            elseif ($t === 'LIABILITY') $liabilities += $l['currentBalance'];
+            elseif ($t === 'EQUITY') $equity += $l['currentBalance'];
+        }
+        Helpers::jsonResponse([
+            'success' => true,
+            'balanceSheet' => [
+                'assets' => round($assets, 2),
+                'liabilities' => round($liabilities, 2),
+                'equity' => round($equity, 2),
+            ],
+            'rows' => $ledgers,
+            'ledgers' => $ledgers,
+        ]);
+    }
+
+    public static function cashFlow(): void
+    {
+        $session = Auth::requirePermission('ACCOUNTING_VIEW');
+        $bizId = $session['activeBusiness']['id'];
+        $inflow = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `Payment` WHERE businessId = ?", [$bizId]);
+        $outflowExp = (float)Database::fetchColumn("SELECT COALESCE(SUM(amount), 0) FROM `Expense` WHERE businessId = ?", [$bizId]);
+        $outflowPur = (float)Database::fetchColumn("SELECT COALESCE(SUM(paidAmount), 0) FROM `Purchase` WHERE businessId = ? AND status != 'CANCELLED'", [$bizId]);
+        $totalOut = round($outflowExp + $outflowPur, 2);
+        Helpers::jsonResponse([
+            'success' => true,
+            'cashFlow' => [
+                'operatingInflow' => round($inflow, 2),
+                'operatingOutflow' => $totalOut,
+                'netCashFlow' => round($inflow - $totalOut, 2),
+            ],
+        ]);
+    }
+
     public static function partyAgeing(): void { CustomerController::index(); }
 
     public static function fiscalYears(): void
     {
-        $session = Auth::requireTenantAccess();
+        $session = Auth::requirePermission('ACCOUNTING_VIEW');
         $rows = Database::fetchAll("SELECT * FROM `FinancialYear` WHERE businessId = ? ORDER BY startDate DESC", [$session['activeBusiness']['id']]);
         Helpers::jsonResponse(['success' => true, 'financialYears' => $rows]);
     }
 
     public static function closing(): void
     {
-        Auth::requireTenantAccess();
-        Helpers::jsonResponse(['success' => true, 'message' => 'Period closing completed.']);
+        $session = Auth::requirePermission('ACCOUNTING_MANAGE');
+        $bizId = $session['activeBusiness']['id'];
+        $body = Helpers::getJsonBody();
+        $fyId = trim((string)($body['financialYearId'] ?? ''));
+        if ($fyId === '') {
+            $fy = Database::fetch("SELECT id FROM `FinancialYear` WHERE businessId = ? AND isClosed = 0 ORDER BY startDate DESC LIMIT 1", [$bizId]);
+            $fyId = $fy['id'] ?? '';
+        }
+        if ($fyId === '') {
+            Helpers::errorResponse('No open financial year found to close.', 404);
+        }
+        Database::updateById('FinancialYear', $fyId, ['isClosed' => 1, 'closedAt' => Database::now(), 'updatedAt' => Database::now()]);
+        Helpers::logAudit($session, 'FINANCIAL_YEAR_CLOSED', 'FinancialYear', $fyId);
+        Helpers::jsonResponse(['success' => true, 'financialYearId' => $fyId, 'message' => 'Financial year closed successfully.']);
     }
 
     public static function listApprovals(): void

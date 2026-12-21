@@ -360,6 +360,29 @@ class Auth
         return $session;
     }
 
+    public static function hasPermission(array $session, string $permission): bool
+    {
+        $biz = $session['activeBusiness'] ?? null;
+        if (!$biz) {
+            return false;
+        }
+        $role = strtoupper((string)($biz['erpRole'] ?? $biz['role'] ?? ''));
+        if (in_array($role, ['OWNER', 'BUSINESS_OWNER', 'ADMIN'], true)) {
+            return true;
+        }
+        $perms = $biz['permissions'] ?? [];
+        return is_array($perms) && in_array($permission, $perms, true);
+    }
+
+    public static function requirePermission(string $permission): array
+    {
+        $session = self::requireTenantAccess();
+        if (!self::hasPermission($session, $permission)) {
+            Helpers::errorResponse("Forbidden: Missing permission {$permission}.", 403);
+        }
+        return $session;
+    }
+
     public static function requireSuperAdmin(): array
     {
         $session = self::requireAuth();
