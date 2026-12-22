@@ -13,7 +13,7 @@ $env = static function (string $key, ?string $default = null): ?string {
     return $default;
 };
 
-$databaseUrl = $env('DATABASE_URL') ?? $env('POSTGRES_URL') ?? $env('NEON_DATABASE_URL');
+$databaseUrl = $env('POSTGRES_URL_NON_POOLING') ?? $env('DATABASE_URL') ?? $env('POSTGRES_URL') ?? $env('POSTGRES_PRISMA_URL') ?? $env('NEON_DATABASE_URL');
 if ($databaseUrl) {
     $databaseUrl = trim($databaseUrl);
     if (str_starts_with($databaseUrl, 'psql ')) {
@@ -31,13 +31,14 @@ if ($databaseUrl && str_starts_with($databaseUrl, 'postgres')) {
         'driver' => 'pgsql',
         'host' => $parts['host'] ?? '127.0.0.1',
         'port' => (int)($parts['port'] ?? 5432),
-        'database' => ltrim($parts['path'] ?? '/neondb', '/'),
+        'database' => ltrim($parts['path'] ?? '/postgres', '/'),
         'username' => isset($parts['user']) ? urldecode($parts['user']) : '',
         'password' => isset($parts['pass']) ? urldecode($parts['pass']) : '',
         'charset' => 'utf8',
         'ssl' => true,
         'sslmode' => $query['sslmode'] ?? 'require',
         'options' => $query['options'] ?? '',
+        'pgbouncer' => !empty($query['pgbouncer']) || (($parts['port'] ?? 0) == 6543),
     ];
 }
 
