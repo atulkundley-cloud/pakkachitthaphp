@@ -178,8 +178,7 @@ class PlatformAdminController
             if (array_key_exists($f, $body)) $bUpdates[$f] = $body[$f];
         }
         if (!empty($body['tradeType']) && !array_key_exists('businessCategory', $body)) {
-            $restSubs = ['restaurant', 'cafe', 'fast food outlet', 'cloud kitchen', 'bakery', 'food court', 'sweet shop', 'hotel restaurant', 'food & beverage', 'f&b'];
-            $bUpdates['businessCategory'] = in_array(strtolower(trim((string)$body['tradeType'])), $restSubs, true) ? 'RESTAURANT' : 'GENERAL';
+            $bUpdates['businessCategory'] = Helpers::resolveBusinessCategory((string)$body['tradeType']);
         }
         Database::updateById('Business', $id, $bUpdates);
 
@@ -373,6 +372,7 @@ class PlatformAdminController
     {
         return [
             'restaurantModuleEnabled' => true,
+            'enabledCategories' => ['GENERAL', 'RESTAURANT', 'TRANSPORT', 'COACHING', 'CONSTRUCTION'],
             'enabledGeneralCategories' => [
                 'Retail & Wholesale',
                 'Electronics & Hardware',
@@ -384,6 +384,9 @@ class PlatformAdminController
                 'Services & Consulting',
             ],
             'enabledSubcategories' => ['Restaurant', 'Cafe', 'Fast Food Outlet', 'Cloud Kitchen', 'Bakery', 'Food Court', 'Sweet Shop', 'Hotel Restaurant'],
+            'enabledTransportSubcategories' => ['Transport Company', 'Fleet Operator', 'Truck Owner', 'Logistics Company', 'Goods Carrier', 'Vehicle Rental & Transportation'],
+            'enabledCoachingSubcategories' => ['Coaching Classes', 'Competitive Exam Institute', 'Computer Training Institute', 'Skill Development Institute', 'Tuition Classes', 'Professional Training Centre'],
+            'enabledConstructionSubcategories' => ['Construction Contractor', 'Civil Contractor', 'Building Construction', 'Infrastructure Contractor', 'Interior Contractor', 'Material Supply Contractor'],
             'enabledPlans' => ['FREE_TRIAL', 'STARTER', 'GROWTH', 'GROWTH_PRO', 'SCALE', 'ENTERPRISE'],
         ];
     }

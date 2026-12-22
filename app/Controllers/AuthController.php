@@ -89,7 +89,8 @@ class AuthController
         $password = (string)($body['password'] ?? '');
         $phone = trim((string)($body['phone'] ?? '')) ?: null;
         $businessName = trim((string)($body['businessName'] ?? $body['companyName'] ?? ($name ? "$name's Business" : 'My Business')));
-        $businessCategory = trim((string)($body['businessCategory'] ?? 'GENERAL')) ?: 'GENERAL';
+        $tradeType = trim((string)($body['tradeType'] ?? '')) ?: null;
+        $businessCategory = Helpers::resolveBusinessCategory($tradeType, $body['businessCategory'] ?? null);
         $gstin = trim((string)($body['gstin'] ?? '')) ?: null;
         $state = trim((string)($body['state'] ?? '')) ?: null;
         $city = trim((string)($body['city'] ?? '')) ?: null;
@@ -126,6 +127,7 @@ class AuthController
                 'id' => Database::cuid(),
                 'name' => $businessName,
                 'legalName' => $businessName,
+                'tradeType' => $tradeType,
                 'gstin' => $gstin,
                 'city' => $city,
                 'state' => $state,
@@ -423,8 +425,7 @@ class AuthController
         if (strlen($businessName) < 2) Helpers::errorResponse('Business name is required.', 400);
         if ($tradeType === '') Helpers::errorResponse('Business category is required.', 400);
 
-        $restSubs = ['restaurant', 'cafe', 'fast food outlet', 'cloud kitchen', 'bakery', 'food court', 'sweet shop', 'hotel restaurant', 'food & beverage', 'f&b'];
-        $businessCategory = in_array(strtolower($tradeType), $restSubs, true) ? 'RESTAURANT' : 'GENERAL';
+        $businessCategory = Helpers::resolveBusinessCategory($tradeType, $body['businessCategory'] ?? null);
 
         Database::updateById('User', $userId, [
             'name' => $name,

@@ -147,4 +147,29 @@ class Helpers
             // Audit logging must never break primary business transactions
         }
     }
+
+    public static function resolveBusinessCategory(?string $tradeType, ?string $explicitCategory = null): string
+    {
+        $cat = strtoupper(trim((string)$explicitCategory));
+        if (in_array($cat, ['RESTAURANT', 'TRANSPORT', 'COACHING', 'CONSTRUCTION'], true)) {
+            return $cat;
+        }
+        $t = strtolower(trim((string)$tradeType));
+        if ($t === '') {
+            return $cat === 'GENERAL' ? 'GENERAL' : 'GENERAL';
+        }
+        $restSubs = ['restaurant', 'cafe', 'fast food outlet', 'cloud kitchen', 'bakery', 'food court', 'sweet shop', 'hotel restaurant', 'food & beverage', 'f&b'];
+        if (in_array($t, $restSubs, true)) return 'RESTAURANT';
+
+        $transportSubs = ['transport company', 'fleet operator', 'truck owner', 'logistics company', 'goods carrier', 'vehicle rental & transportation', 'transport', 'transport & logistics'];
+        if (in_array($t, $transportSubs, true)) return 'TRANSPORT';
+
+        $coachingSubs = ['coaching classes', 'competitive exam institute', 'computer training institute', 'skill development institute', 'tuition classes', 'professional training centre', 'coaching', 'education'];
+        if (in_array($t, $coachingSubs, true)) return 'COACHING';
+
+        $constructionSubs = ['construction contractor', 'civil contractor', 'building construction', 'infrastructure contractor', 'interior contractor', 'material supply contractor', 'construction', 'contractor'];
+        if (in_array($t, $constructionSubs, true)) return 'CONSTRUCTION';
+
+        return 'GENERAL';
+    }
 }

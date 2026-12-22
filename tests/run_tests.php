@@ -47,5 +47,12 @@ assertTrue(!Auth::hasPermission($viewerSession, 'VOUCHERS_POST'), 'Viewer denied
 $accSession = ['activeBusiness' => ['role' => 'ACCOUNTANT', 'erpRole' => 'ACCOUNTANT', 'permissions' => Auth::defaultPermissionsForRole('ACCOUNTANT')]];
 assertTrue(Auth::hasPermission($accSession, 'VOUCHERS_POST'), 'Accountant has VOUCHERS_POST');
 
+// 4. Multi-industry category resolution tests
+assertTrue(Helpers::resolveBusinessCategory('Retail & Wholesale') === 'GENERAL', 'Retail maps to GENERAL');
+assertTrue(Helpers::resolveBusinessCategory('Cafe') === 'RESTAURANT', 'Cafe maps to RESTAURANT');
+assertTrue(Helpers::resolveBusinessCategory('Fleet Operator') === 'TRANSPORT', 'Fleet Operator maps to TRANSPORT');
+assertTrue(Helpers::resolveBusinessCategory('Coaching Classes') === 'COACHING', 'Coaching Classes maps to COACHING');
+assertTrue(Helpers::resolveBusinessCategory('Civil Contractor') === 'CONSTRUCTION', 'Civil Contractor maps to CONSTRUCTION');
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);
