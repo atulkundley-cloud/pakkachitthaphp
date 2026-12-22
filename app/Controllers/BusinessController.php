@@ -74,6 +74,79 @@ class BusinessController
         Helpers::jsonResponse(['success' => true, 'business' => $biz]);
     }
 
+    public static function getCategoryRequest(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $bizId = $session['activeBusiness']['id'];
+        $req = Database::fetch(
+            "SELECT * FROM `ApprovalRequest` WHERE businessId = ? AND requestType = 'CATEGORY_CHANGE' ORDER BY createdAt DESC LIMIT 1",
+            [$bizId]
+        );
+        if ($req) {
+            $req = Helpers::decodeJsonFields($req, ['payload']);
+            $req = Helpers::formatDates($req, ['createdAt', 'updatedAt', 'decidedAt']);
+        }
+        Helpers::jsonResponse(['success' => true, 'request' => $req]);
+    }
+
+    public static function requestCategoryChange(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $bizId = $session['activeBusiness']['id'];
+        $body = Helpers::getJsonBody();
+        $requestedTradeType = trim((string)($body['requestedTradeType'] ?? ''));
+        $reason = trim((string)($body['reason'] ?? ''));
+        if ($requestedTradeType === '') {
+            Helpers::errorResponse('Please select a new business category.', 400);
+        }
+
+        $biz = Database::fetch("SELECT id, name, tradeType, businessCategory FROM `Business` WHERE id = ?", [$bizId]);
+        if (!$biz) Helpers::errorResponse('Business not found.', 404);
+
+        $existingPending = Database::fetch(
+            "SELECT id FROM `ApprovalRequest` WHERE businessId = ? AND requestType = 'CATEGORY_CHANGE' AND status = 'PENDING' LIMIT 1",
+            [$bizId]
+        );
+        $now = Database::now();
+        $requestedCat = Helpers::resolveBusinessCategory($requestedTradeType);
+        $payload = [
+            'currentTradeType' => $biz['tradeType'] ?: 'Retail & Wholesale',
+            'currentCategory' => $biz['businessCategory'] ?: 'GENERAL',
+            'requestedTradeType' => $requestedTradeType,
+            'requestedCategory' => $requestedCat,
+            'reason' => $reason ?: 'Requested from Business Settings',
+        ];
+
+        if ($existingPending) {
+            Database::updateById('ApprovalRequest', $existingPending['id'], [
+                'title' => "Category Change: {$biz['name']} -> {$requestedTradeType}",
+                'summary' => $payload['reason'],
+                'payload' => $payload,
+                'updatedAt' => $now,
+            ]);
+            $reqId = $existingPending['id'];
+        } else {
+            $reqId = Database::insert('ApprovalRequest', [
+                'id' => Database::cuid(),
+                'businessId' => $bizId,
+                'requestedByUserId' => $session['user']['id'],
+                'requestType' => 'CATEGORY_CHANGE',
+                'entityType' => 'BUSINESS',
+                'entityId' => $bizId,
+                'title' => "Category Change: {$biz['name']} -> {$requestedTradeType}",
+                'summary' => $payload['reason'],
+                'payload' => $payload,
+                'status' => 'PENDING',
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]);
+        }
+
+        $req = Database::fetch("SELECT * FROM `ApprovalRequest` WHERE id = ?", [$reqId]);
+        if ($req) $req = Helpers::decodeJsonFields($req, ['payload']);
+        Helpers::jsonResponse(['success' => true, 'request' => $req, 'message' => 'Category change request sent to Super Admin for approval.'], 201);
+    }
+
     public static function uploadLogo(): void
     {
         $session = Auth::requireTenantAccess();

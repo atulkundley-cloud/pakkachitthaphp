@@ -458,4 +458,82 @@ class PlatformAdminController
         $rows = Database::fetchAll("SELECT * FROM `PlatformAuditLog` ORDER BY createdAt DESC LIMIT 100");
         Helpers::jsonResponse(['success' => true, 'logs' => $rows]);
     }
+
+    public static function listCategoryRequests(): void
+    {
+        Auth::requireSuperAdmin();
+        $rows = Database::fetchAll(
+            "SELECT ar.*, b.name AS businessName, b.tradeType AS currentTradeType, u.name AS requestedByName, u.email AS requestedByEmail
+             FROM `ApprovalRequest` ar
+             LEFT JOIN `Business` b ON b.id = ar.businessId
+             LEFT JOIN `User` u ON u.id = ar.requestedByUserId
+             WHERE ar.requestType = 'CATEGORY_CHANGE'
+             ORDER BY CASE WHEN ar.status = 'PENDING' THEN 0 ELSE 1 END, ar.createdAt DESC LIMIT 100"
+        );
+        foreach ($rows as &$r) {
+            $r = Helpers::decodeJsonFields($r, ['payload']);
+            $r = Helpers::formatDates($r, ['createdAt', 'updatedAt', 'decidedAt']);
+        }
+        Helpers::jsonResponse(['success' => true, 'requests' => $rows]);
+    }
+
+    public static function decideCategoryRequest(string $id): void
+    {
+        $session = Auth::requireSuperAdmin();
+        $body = Helpers::getJsonBody();
+        $decision = strtoupper(trim((string)($body['decision'] ?? 'APPROVED')));
+        if (!in_array($decision, ['APPROVED', 'REJECTED'], true)) {
+            Helpers::errorResponse('Decision must be APPROVED or REJECTED.', 400);
+        }
+
+        $req = Database::fetch("SELECT * FROM `ApprovalRequest` WHERE id = ? AND requestType = 'CATEGORY_CHANGE'", [$id]);
+        if (!$req) Helpers::errorResponse('Category change request not found.', 404);
+        if (($req['status'] ?? '') !== 'PENDING') {
+            Helpers::errorResponse('This request has already been processed.', 400);
+        }
+
+        $payload = is_string($req['payload']) ? (json_decode($req['payload'], true) ?: []) : ($req['payload'] ?? []);
+        $requestedTradeType = trim((string)($payload['requestedTradeType'] ?? ''));
+        $requestedCategory = trim((string)($payload['requestedCategory'] ?? Helpers::resolveBusinessCategory($requestedTradeType)));
+        $notes = trim((string)($body['notes'] ?? ($decision === 'APPROVED' ? 'Approved by Super Admin' : 'Rejected by Super Admin')));
+        $now = Database::now();
+
+        Database::beginTransaction();
+        try {
+            Database::updateById('ApprovalRequest', $id, [
+                'status' => $decision,
+                'decidedByUserId' => $session['user']['id'],
+                'decisionNotes' => $notes,
+                'decidedAt' => $now,
+                'updatedAt' => $now,
+            ]);
+
+            if ($decision === 'APPROVED' && $requestedTradeType !== '') {
+                Database::updateById('Business', $req['businessId'], [
+                    'tradeType' => $requestedTradeType,
+                    'businessCategory' => $requestedCategory,
+                    'updatedAt' => $now,
+                ]);
+                Database::insert('PlatformAuditLog', [
+                    'id' => Database::cuid(),
+                    'adminId' => $session['user']['id'],
+                    'adminName' => $session['user']['name'],
+                    'adminEmail' => $session['user']['email'],
+                    'action' => 'APPROVE_CATEGORY_CHANGE',
+                    'targetType' => 'BUSINESS',
+                    'targetId' => $req['businessId'],
+                    'targetName' => Database::fetchColumn("SELECT name FROM `Business` WHERE id = ?", [$req['businessId']]) ?: $req['businessId'],
+                    'reason' => $notes,
+                    'outcome' => 'SUCCESS',
+                    'createdAt' => $now,
+                ]);
+            }
+
+            Database::commit();
+            Helpers::jsonResponse(['success' => true, 'status' => $decision]);
+        } catch (Throwable $e) {
+            Database::rollBack();
+            Helpers::errorResponse($e->getMessage(), 400);
+        }
+    }
 }
