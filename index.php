@@ -138,6 +138,16 @@ $dynamicPatterns = [
 foreach ($htmlCandidates as $file) {
     if (is_file($file)) {
         header('Content-Type: text/html; charset=utf-8');
+        if ($trimmed === '' && $session) {
+            $html = (string)file_get_contents($file);
+            $html = str_replace(
+                ['I[671160,[\"$3\",\"$4\",\"$5\",\"$6\",\"$f\",\"$10\"],\"PublicHomePage\"]', 'I[671160,["$3","$4","$5","$6","$f","$10"],"PublicHomePage"]'],
+                ['I[828342,[\"$3\",\"$4\",\"$5\",\"$6\",\"$f\",\"$10\"],\"AuthenticatedHomeView\"]', 'I[828342,["$3","$4","$5","$6","$f","$10"],"AuthenticatedHomeView"]'],
+                $html
+            );
+            echo $html;
+            exit;
+        }
         readfile($file);
         exit;
     }
