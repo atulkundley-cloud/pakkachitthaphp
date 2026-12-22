@@ -5,7 +5,8 @@ class KnowledgeController
 {
     public static function categories(): void
     {
-        $rows = Database::fetchAll("SELECT * FROM `KhCategory` WHERE isActive = 1 ORDER BY sortOrder ASC");
+        $orderCol = Database::hasColumn('KhCategory', 'displayOrder') ? 'displayOrder' : 'sortOrder';
+        $rows = Database::fetchAll("SELECT * FROM `KhCategory` WHERE isActive = 1 ORDER BY `{$orderCol}` ASC");
         Helpers::jsonResponse(['success' => true, 'categories' => $rows]);
     }
 
