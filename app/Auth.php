@@ -274,6 +274,27 @@ class Auth
             }
         }
 
+        if (!empty($user['isDemo']) && $activeBusiness && !empty($_COOKIE['lenden_demo_trade_type'])) {
+            $demoTrade = trim((string)$_COOKIE['lenden_demo_trade_type']);
+            $activeBusiness['tradeType'] = $demoTrade;
+            $activeBusiness['businessCategory'] = Helpers::resolveBusinessCategory($demoTrade);
+            $activeBusiness['subscription'] = [
+                'id' => $activeBusiness['subscription']['id'] ?? 'demo_sub',
+                'plan' => 'ENTERPRISE',
+                'status' => 'ACTIVE',
+                'trialDaysRemaining' => 30,
+                'isTrial' => false,
+                'isExpired' => false,
+                'monthlyPrice' => 0,
+                'maxMonthlyInvoices' => 999999,
+                'maxCounters' => 99,
+                'maxBranches' => 99,
+                'maxStaffSeats' => 99,
+                'whatsAppQuota' => 999,
+                'endDate' => null,
+            ];
+        }
+
         self::$cachedSession = [
             'sessionId' => $session['id'],
             'sessionToken' => $session['sessionToken'],

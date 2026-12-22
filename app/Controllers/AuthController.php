@@ -862,6 +862,9 @@ class AuthController
             Helpers::errorResponse('Demo account not found in database.', 404);
         }
         $m = Database::fetch("SELECT `businessId` FROM `BusinessMembership` WHERE `userId` = ? AND `isActive` = 1 LIMIT 1", [$user['id']]);
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+        setcookie('lenden_demo_trade_type', '', ['expires' => time() - 3600, 'path' => '/', 'secure' => $isHttps, 'samesite' => 'Lax']);
+        unset($_COOKIE['lenden_demo_trade_type']);
         $sess = Auth::createSession($user['id'], $m['businessId'] ?? null);
         $full = Auth::getCurrentSession();
         Helpers::jsonResponse([
@@ -869,11 +872,48 @@ class AuthController
             'sessionToken' => $sess['sessionToken'],
             'user' => $full['user'] ?? null,
             'activeBusiness' => $full['activeBusiness'] ?? null,
+            'redirectTo' => '/demo-category',
+        ]);
+    }
+
+    public static function demoSelectCategory(): void
+    {
+        $session = Auth::requireAuth();
+        if (empty($session['user']['isDemo'])) {
+            Helpers::errorResponse('Only demo accounts can use demo category switching.', 403);
+        }
+        $body = Helpers::getJsonBody();
+        $tradeType = trim((string)($body['tradeType'] ?? 'Retail & Wholesale')) ?: 'Retail & Wholesale';
+        $category = Helpers::resolveBusinessCategory($tradeType, $body['businessCategory'] ?? null);
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+        setcookie('lenden_demo_trade_type', $tradeType, [
+            'expires' => time() + 86400,
+            'path' => '/',
+            'httponly' => true,
+            'secure' => $isHttps,
+            'samesite' => 'Lax',
+        ]);
+        $_COOKIE['lenden_demo_trade_type'] = $tradeType;
+
+        $dest = match ($category) {
+            'TRANSPORT' => '/transport',
+            'COACHING' => '/coaching',
+            'CONSTRUCTION' => '/construction',
+            'RESTAURANT' => '/restaurant/pos',
+            default => '/dashboard',
+        };
+        Helpers::jsonResponse([
+            'success' => true,
+            'tradeType' => $tradeType,
+            'businessCategory' => $category,
+            'redirectTo' => $dest,
         ]);
     }
 
     public static function demoExit(): void
     {
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+        setcookie('lenden_demo_trade_type', '', ['expires' => time() - 3600, 'path' => '/', 'secure' => $isHttps, 'samesite' => 'Lax']);
         Auth::destroySession();
         Helpers::jsonResponse(['success' => true]);
     }

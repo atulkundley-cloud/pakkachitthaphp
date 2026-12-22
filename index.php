@@ -17,6 +17,28 @@ if (str_starts_with($path, '/api/')) {
     set_exception_handler(function (Throwable $e): never {
         Helpers::errorResponse($e->getMessage(), 500);
     });
+    if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        $demoAllowedMutations = [
+            '/api/auth/logout',
+            '/api/demo/enter',
+            '/api/demo/select-category',
+            '/api/demo/exit',
+            '/api/demo/reset',
+            '/api/user/locale',
+        ];
+        if (!in_array(rtrim($path, '/'), $demoAllowedMutations, true)) {
+            $sess = Auth::getCurrentSession();
+            if ($sess && !empty($sess['user']['isDemo'])) {
+                Helpers::jsonResponse([
+                    'success' => true,
+                    'demoMode' => true,
+                    'saved' => false,
+                    'id' => 'demo_preview_' . bin2hex(random_bytes(4)),
+                    'message' => 'Demo Mode: Preview only — changes are not saved to the database.',
+                ]);
+            }
+        }
+    }
     Router::dispatch($method, $path);
     exit;
 }

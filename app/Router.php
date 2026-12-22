@@ -58,6 +58,7 @@ class Router
             ['GET',  '/api/auth/callback/google', fn() => AuthController::googleCallback()],
             ['POST', '/api/auth/mobile-callback', fn() => AuthController::mobileCallback()],
             ['POST', '/api/demo/enter', fn() => AuthController::demoEnter()],
+            ['POST', '/api/demo/select-category', fn() => AuthController::demoSelectCategory()],
             ['POST', '/api/demo/exit', fn() => AuthController::demoExit()],
             ['POST', '/api/demo/reset', fn() => AuthController::demoReset()],
             ['POST', '/api/user/locale', fn() => AuthController::updateLocale()],
