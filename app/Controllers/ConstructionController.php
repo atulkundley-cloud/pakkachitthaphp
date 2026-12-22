@@ -19,15 +19,17 @@ class ConstructionController
 
         $matExp = 0.0;
         $labExp = 0.0;
+        $machExp = 0.0;
         $otherExp = 0.0;
         foreach ($expenses as $e) {
             $cat = strtoupper((string)$e['category']);
             $amt = (float)$e['amount'];
             if ($cat === 'MATERIAL') $matExp += $amt;
             elseif ($cat === 'LABOUR' || $cat === 'CONTRACTOR') $labExp += $amt;
+            elseif ($cat === 'MACHINERY') $machExp += $amt;
             else $otherExp += $amt;
         }
-        $totalExpenses = round($matExp + $labExp + $otherExp, 2);
+        $totalExpenses = round($matExp + $labExp + $machExp + $otherExp, 2);
 
         $received = 0.0;
         $pending = 0.0;
@@ -45,6 +47,7 @@ class ConstructionController
                 'totalProjectValue' => round($totalProjectValue, 2),
                 'materialExpenses' => round($matExp, 2),
                 'labourExpenses' => round($labExp, 2),
+                'machineryExpenses' => round($machExp, 2),
                 'otherExpenses' => round($otherExp, 2),
                 'paymentsReceived' => round($received, 2),
                 'pendingPayments' => round($pending, 2),
@@ -282,6 +285,51 @@ class ConstructionController
             'updatedAt' => $now,
         ]);
         Helpers::jsonResponse(['success' => true, 'labour' => Database::fetch("SELECT * FROM `ConstructionLabour` WHERE id = ?", [$id])], 201);
+    }
+
+    public static function listLabourAttendance(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $date = substr((string)($_GET['date'] ?? gmdate('Y-m-d')), 0, 10);
+        $rows = Database::fetchAll(
+            "SELECT a.*, l.name AS labourName, l.category, l.dailyRate
+             FROM `ConstructionLabourAttendance` a
+             LEFT JOIN `ConstructionLabour` l ON l.id = a.labourId
+             WHERE a.businessId = ? AND a.attendanceDate = ? ORDER BY a.createdAt DESC",
+            [$session['activeBusiness']['id'], $date]
+        );
+        Helpers::jsonResponse(['success' => true, 'attendance' => $rows, 'date' => $date]);
+    }
+
+    public static function markLabourAttendance(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $bizId = $session['activeBusiness']['id'];
+        $body = Helpers::getJsonBody();
+        $labourId = trim((string)($body['labourId'] ?? ''));
+        if ($labourId === '') Helpers::errorResponse('labourId is required.', 400);
+        $date = substr((string)($body['attendanceDate'] ?? gmdate('Y-m-d')), 0, 10);
+        $status = strtoupper(trim((string)($body['status'] ?? 'PRESENT')));
+        $ot = (float)($body['overtimeHours'] ?? 0);
+        $worker = Database::fetch("SELECT dailyRate FROM `ConstructionLabour` WHERE id = ? AND businessId = ?", [$labourId, $bizId]);
+        $rate = (float)($worker['dailyRate'] ?? 0);
+        $wage = $status === 'ABSENT' ? 0.0 : ($status === 'HALF_DAY' ? $rate * 0.5 : $rate) + ($ot * ($rate / 8));
+        $now = Database::now();
+        $id = Database::insert('ConstructionLabourAttendance', [
+            'id' => Database::cuid(),
+            'businessId' => $bizId,
+            'labourId' => $labourId,
+            'projectId' => !empty($body['projectId']) ? $body['projectId'] : null,
+            'siteId' => !empty($body['siteId']) ? $body['siteId'] : null,
+            'attendanceDate' => $date,
+            'status' => $status,
+            'overtimeHours' => $ot,
+            'wageEarned' => round($wage, 2),
+            'isPaid' => false,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]);
+        Helpers::jsonResponse(['success' => true, 'id' => $id, 'wageEarned' => round($wage, 2)], 201);
     }
 
     public static function listDpr(): void

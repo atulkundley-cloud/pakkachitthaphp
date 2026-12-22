@@ -22,15 +22,27 @@ class TransportController
         $activeTrips = count(array_filter($trips, fn($t) => in_array(strtoupper((string)$t['status']), $activeStatuses, true)));
         $completedTrips = count(array_filter($trips, fn($t) => in_array(strtoupper((string)$t['status']), ['DELIVERED', 'COMPLETED'], true)));
 
+        $today = gmdate('Y-m-d');
         $totalRevenue = 0.0;
+        $todaysRevenue = 0.0;
         $pendingPayments = 0.0;
         $tripExpenses = 0.0;
+        $todaysExpenses = 0.0;
         foreach ($trips as $t) {
             if (strtoupper((string)$t['status']) === 'CANCELLED') continue;
-            $totalRevenue += (float)$t['freightAmount'];
-            $pendingPayments += max(0.0, (float)$t['freightAmount'] - (float)$t['advanceReceived']);
-            $tripExpenses += (float)$t['additionalExpenses'];
+            $fAmt = (float)$t['freightAmount'];
+            $tExp = (float)$t['additionalExpenses'];
+            $totalRevenue += $fAmt;
+            $pendingPayments += max(0.0, $fAmt - (float)$t['advanceReceived']);
+            $tripExpenses += $tExp;
+            if (substr((string)($t['loadingDate'] ?? ''), 0, 10) === $today) {
+                $todaysRevenue += $fAmt;
+                $todaysExpenses += $tExp;
+            }
         }
+        $todaysFuel = (float)Database::fetchColumn("SELECT COALESCE(SUM(totalAmount), 0) FROM `TransportFuelRecord` WHERE businessId = ? AND fuelDate >= ?", [$bizId, $today . ' 00:00:00.000']);
+        $todaysMaint = (float)Database::fetchColumn("SELECT COALESCE(SUM(cost), 0) FROM `TransportMaintenance` WHERE businessId = ? AND serviceDate >= ?", [$bizId, $today . ' 00:00:00.000']);
+        $todaysExpenses = round($todaysExpenses + $todaysFuel + $todaysMaint, 2);
         $totalExpenses = round($fuelSum + $maintSum + $tripExpenses, 2);
         $netProfit = round($totalRevenue - $totalExpenses, 2);
 
@@ -60,7 +72,9 @@ class TransportController
                 'completedTrips' => $completedTrips,
                 'pendingPayments' => round($pendingPayments, 2),
                 'totalRevenue' => round($totalRevenue, 2),
+                'todaysRevenue' => round($todaysRevenue, 2),
                 'totalExpenses' => $totalExpenses,
+                'todaysExpenses' => $todaysExpenses,
                 'netProfit' => $netProfit,
             ],
             'expiryAlerts' => $expiryAlerts,
@@ -376,5 +390,43 @@ class TransportController
             $vs['profit'] = round($vs['revenue'] - (float)$vs['tripExpenses'] - $fuel - $maint, 2);
         }
         Helpers::jsonResponse(['success' => true, 'vehicleProfitability' => $vehicleStats]);
+    }
+
+    public static function listDocuments(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $rows = Database::fetchAll(
+            "SELECT doc.*, v.regNumber AS vehicleReg, d.name AS driverName
+             FROM `TransportDocument` doc
+             LEFT JOIN `TransportVehicle` v ON v.id = doc.vehicleId
+             LEFT JOIN `TransportDriver` d ON d.id = doc.driverId
+             WHERE doc.businessId = ? ORDER BY doc.expiryDate ASC, doc.createdAt DESC",
+            [$session['activeBusiness']['id']]
+        );
+        Helpers::jsonResponse(['success' => true, 'documents' => $rows]);
+    }
+
+    public static function saveDocument(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $bizId = $session['activeBusiness']['id'];
+        $body = Helpers::getJsonBody();
+        $docType = trim((string)($body['docType'] ?? ''));
+        if ($docType === '') Helpers::errorResponse('Document type is required.', 400);
+        $now = Database::now();
+        $id = Database::insert('TransportDocument', [
+            'id' => Database::cuid(),
+            'businessId' => $bizId,
+            'vehicleId' => !empty($body['vehicleId']) ? $body['vehicleId'] : null,
+            'driverId' => !empty($body['driverId']) ? $body['driverId'] : null,
+            'docType' => $docType,
+            'docNumber' => $body['docNumber'] ?? null,
+            'expiryDate' => !empty($body['expiryDate']) ? substr((string)$body['expiryDate'], 0, 10) . ' 00:00:00.000' : null,
+            'fileUrl' => $body['fileUrl'] ?? null,
+            'notes' => $body['notes'] ?? null,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]);
+        Helpers::jsonResponse(['success' => true, 'document' => Database::fetch("SELECT * FROM `TransportDocument` WHERE id = ?", [$id])], 201);
     }
 }

@@ -46,6 +46,7 @@ class CoachingController
                 'newAdmissions' => $newAdmissions,
                 'totalCourses' => count($courses),
                 'activeBatches' => count($batches),
+                'todaysClasses' => count($batches),
                 'totalFaculty' => count($faculty),
                 'todaysAttendance' => $todayAtt,
                 'pendingFees' => round($pendingFees, 2),
@@ -407,6 +408,20 @@ class CoachingController
             'updatedAt' => $now,
         ]);
         Helpers::jsonResponse(['success' => true, 'result' => Database::fetch("SELECT * FROM `CoachingResult` WHERE id = ?", [$id])], 201);
+    }
+
+    public static function listResults(): void
+    {
+        $session = Auth::requireTenantAccess();
+        $rows = Database::fetchAll(
+            "SELECT r.*, s.name AS studentName, s.studentCode, e.title AS examTitle
+             FROM `CoachingResult` r
+             LEFT JOIN `CoachingStudent` s ON s.id = r.studentId
+             LEFT JOIN `CoachingExam` e ON e.id = r.examId
+             WHERE r.businessId = ? ORDER BY r.createdAt DESC",
+            [$session['activeBusiness']['id']]
+        );
+        Helpers::jsonResponse(['success' => true, 'results' => $rows]);
     }
 
     public static function listMaterials(): void

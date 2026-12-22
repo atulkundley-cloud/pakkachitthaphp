@@ -277,6 +277,8 @@ class Router
             ['POST', '/api/transport/fuel', fn() => TransportController::saveFuel()],
             ['GET',  '/api/transport/maintenance', fn() => TransportController::listMaintenance()],
             ['POST', '/api/transport/maintenance', fn() => TransportController::saveMaintenance()],
+            ['GET',  '/api/transport/documents', fn() => TransportController::listDocuments()],
+            ['POST', '/api/transport/documents', fn() => TransportController::saveDocument()],
             ['GET',  '/api/transport/reports', fn() => TransportController::reports()],
 
             // === COACHING & INSTITUTE ERP ===
@@ -295,6 +297,7 @@ class Router
             ['POST', '/api/coaching/fees', fn() => CoachingController::saveFee()],
             ['GET',  '/api/coaching/exams', fn() => CoachingController::listExams()],
             ['POST', '/api/coaching/exams', fn() => CoachingController::saveExam()],
+            ['GET',  '/api/coaching/results', fn() => CoachingController::listResults()],
             ['POST', '/api/coaching/results', fn() => CoachingController::saveResult()],
             ['GET',  '/api/coaching/materials', fn() => CoachingController::listMaterials()],
             ['POST', '/api/coaching/materials', fn() => CoachingController::saveMaterial()],
@@ -310,6 +313,8 @@ class Router
             ['POST', '/api/construction/materials/txn', fn() => ConstructionController::recordMaterialTxn()],
             ['GET',  '/api/construction/labour', fn() => ConstructionController::listLabour()],
             ['POST', '/api/construction/labour', fn() => ConstructionController::saveLabour()],
+            ['GET',  '/api/construction/labour/attendance', fn() => ConstructionController::listLabourAttendance()],
+            ['POST', '/api/construction/labour/attendance', fn() => ConstructionController::markLabourAttendance()],
             ['GET',  '/api/construction/dpr', fn() => ConstructionController::listDpr()],
             ['POST', '/api/construction/dpr', fn() => ConstructionController::saveDpr()],
             ['GET',  '/api/construction/expenses', fn() => ConstructionController::listExpenses()],
