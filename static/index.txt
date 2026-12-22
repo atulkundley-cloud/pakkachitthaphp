@@ -12,7 +12,7 @@ c:I[837457,["$3","$4","$5","$6"],"default"]
 e:I[347257,["$3","$4","$5","$6"],"ClientPageRoot"]
 f:"/_next/static/chunks/3b4g0x_3bzgb-.js"
 10:"/_next/static/chunks/3now9ixcol9jv.js"
-11:I[90317,["$3","$4","$5","$6","$f","$10"],"default"]
+11:I[671160,["$3","$4","$5","$6","$f","$10"],"PublicHomePage"]
 14:I[897367,["$3","$4","$5","$6"],"OutletBoundary"]
 15:"$Sreact.suspense"
 17:"ViewportBoundary"
