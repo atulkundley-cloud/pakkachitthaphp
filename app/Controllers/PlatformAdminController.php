@@ -98,7 +98,8 @@ class PlatformAdminController
         }
 
         $allRows = Database::fetchAll(
-            "SELECT b.*,
+            "SELECT b.id, b.name, b.legalName, b.tradeType, b.businessCategory, b.gstin, b.city, b.state,
+                    b.phone, b.email, b.currency, b.isDemo, b.allowNegativeStock, b.createdAt, b.updatedAt,
                     (SELECT s.plan FROM `Subscription` s WHERE s.businessId = b.id ORDER BY s.createdAt DESC LIMIT 1) AS plan,
                     (SELECT s.status FROM `Subscription` s WHERE s.businessId = b.id ORDER BY s.createdAt DESC LIMIT 1) AS subscriptionStatus,
                     (SELECT s.monthlyPrice FROM `Subscription` s WHERE s.businessId = b.id ORDER BY s.createdAt DESC LIMIT 1) AS monthlyPrice,
